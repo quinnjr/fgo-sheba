@@ -3,7 +3,7 @@
 //! This module adds realistic variance to automated actions to avoid
 //! bot detection heuristics used by games.
 
-use rand::Rng;
+use rand::RngExt;
 
 /// Human reaction time range in milliseconds
 const MIN_REACTION_TIME_MS: u64 = 180;
@@ -31,9 +31,7 @@ impl Default for Humanizer {
 impl Humanizer {
     /// Create a new humanizer
     pub fn new() -> Self {
-        Self {
-            rng: rand::thread_rng(),
-        }
+        Self { rng: rand::rng() }
     }
 
     /// Get a humanized delay for an action
@@ -42,14 +40,14 @@ impl Humanizer {
     pub fn get_action_delay(&mut self) -> u64 {
         let reaction_time = self
             .rng
-            .gen_range(MIN_REACTION_TIME_MS..=MAX_REACTION_TIME_MS);
+            .random_range(MIN_REACTION_TIME_MS..=MAX_REACTION_TIME_MS);
         let processing_time = self
             .rng
-            .gen_range(MIN_PROCESSING_TIME_MS..=MAX_PROCESSING_TIME_MS);
+            .random_range(MIN_PROCESSING_TIME_MS..=MAX_PROCESSING_TIME_MS);
 
         // 5% chance of hesitation (200-800ms)
-        let hesitation = if self.rng.gen::<f32>() < 0.05 {
-            self.rng.gen_range(200..=800)
+        let hesitation = if self.rng.random::<f32>() < 0.05 {
+            self.rng.random_range(200..=800)
         } else {
             0
         };
@@ -59,13 +57,13 @@ impl Humanizer {
 
     /// Get delay between consecutive quick actions
     pub fn get_consecutive_delay(&mut self) -> u64 {
-        self.rng.gen_range(80..=250)
+        self.rng.random_range(80..=250)
     }
 
     /// Get tap hold duration
     pub fn get_tap_duration(&mut self) -> u64 {
         self.rng
-            .gen_range(MIN_TAP_DURATION_MS..=MAX_TAP_DURATION_MS)
+            .random_range(MIN_TAP_DURATION_MS..=MAX_TAP_DURATION_MS)
     }
 
     /// Humanize a delay with variance
@@ -75,7 +73,7 @@ impl Humanizer {
         }
 
         let variance = (base_delay_ms as f64 * variance_percent as f64 / 100.0) as i64;
-        let offset = self.rng.gen_range(-variance..=variance);
+        let offset = self.rng.random_range(-variance..=variance);
 
         (base_delay_ms as i64 + offset).max(50) as u64
     }
@@ -97,44 +95,44 @@ impl Humanizer {
     /// Generate gaussian-distributed offset
     fn gaussian_offset(&mut self, max_offset: i32) -> i32 {
         // Simple approximation using sum of uniform randoms
-        let sum: f32 = (0..3).map(|_| self.rng.gen::<f32>() - 0.5).sum();
+        let sum: f32 = (0..3).map(|_| self.rng.random::<f32>() - 0.5).sum();
 
         (sum * max_offset as f32 * 0.67) as i32
     }
 
     /// Check if a micro-pause should occur
     pub fn should_micro_pause(&mut self, probability: f32) -> bool {
-        self.rng.gen::<f32>() < probability
+        self.rng.random::<f32>() < probability
     }
 
     /// Get micro-pause duration
     pub fn get_micro_pause_duration(&mut self) -> u64 {
-        self.rng.gen_range(500..=2000)
+        self.rng.random_range(500..=2000)
     }
 
     /// Get card selection thinking time (first card takes longer)
     pub fn get_card_selection_time(&mut self, is_first: bool) -> u64 {
         if is_first {
-            self.rng.gen_range(300..=800)
+            self.rng.random_range(300..=800)
         } else {
-            self.rng.gen_range(100..=300)
+            self.rng.random_range(100..=300)
         }
     }
 
     /// Get NP recognition delay
     pub fn get_np_recognition_delay(&mut self) -> u64 {
-        self.rng.gen_range(200..=500)
+        self.rng.random_range(200..=500)
     }
 
     /// Get confirmation button delay (humans pause before important clicks)
     pub fn get_confirmation_delay(&mut self) -> u64 {
-        self.rng.gen_range(150..=400)
+        self.rng.random_range(150..=400)
     }
 
     /// Check if a break should be taken after battles
     pub fn should_take_break(&mut self, battles_completed: u32) -> bool {
         if battles_completed > 0 && battles_completed.is_multiple_of(5) {
-            self.rng.gen::<f32>() < 0.15
+            self.rng.random::<f32>() < 0.15
         } else {
             false
         }
@@ -142,7 +140,7 @@ impl Humanizer {
 
     /// Get break duration
     pub fn get_break_duration(&mut self) -> u64 {
-        self.rng.gen_range(3000..=10000)
+        self.rng.random_range(3000..=10000)
     }
 }
 
