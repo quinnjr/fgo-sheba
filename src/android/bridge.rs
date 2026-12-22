@@ -4,18 +4,46 @@
 //! the Rust automation core.
 
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jboolean, jint, jlong, JNI_TRUE};
-use jni::JNIEnv;
+use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
+use jni::{Env, EnvUnowned, Outcome};
 
 use crate::config::Settings;
 use crate::{get_sheba, init_sheba, ShebaAction};
+
+/// Run `f` against the JNI environment of a native call, logging any JNI error
+/// (or panic inside `f`) with `context` and returning `None` in that case.
+fn with_env_logged<'local, T>(
+    env: &mut EnvUnowned<'local>,
+    context: &str,
+    f: impl FnOnce(&mut Env<'local>) -> jni::errors::Result<T>,
+) -> Option<T> {
+    match env.with_env(f).into_outcome() {
+        Outcome::Ok(value) => Some(value),
+        Outcome::Err(e) => {
+            log::error!("{}: {}", context, e);
+            None
+        }
+        Outcome::Panic(_) => {
+            log::error!("{}: panicked", context);
+            None
+        }
+    }
+}
+
+/// Create a Java string, logging and returning `null` on failure.
+fn new_jstring<'local>(env: &mut EnvUnowned<'local>, value: &str) -> JString<'local> {
+    with_env_logged(env, "Failed to create Java string", |env| {
+        env.new_string(value)
+    })
+    .unwrap_or_default()
+}
 
 /// Initialize the Sheba automation engine
 ///
 /// Called once when the Android service starts.
 #[no_mangle]
 pub extern "system" fn Java_io_sheba_ShebaCore_init<'local>(
-    mut env: JNIEnv<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     config_json: JString<'local>,
 ) -> jboolean {
@@ -33,15 +61,11 @@ pub extern "system" fn Java_io_sheba_ShebaCore_init<'local>(
     let settings = if config_json.is_null() {
         Settings::default()
     } else {
-        match env.get_string(&config_json) {
-            Ok(config_str) => {
-                let config: String = config_str.into();
-                serde_json::from_str(&config).unwrap_or_default()
-            }
-            Err(e) => {
-                log::error!("Failed to get config string: {}", e);
-                Settings::default()
-            }
+        match with_env_logged(&mut env, "Failed to get config string", |env| {
+            config_json.try_to_string(env)
+        }) {
+            Some(config) => serde_json::from_str(&config).unwrap_or_default(),
+            None => Settings::default(),
         }
     };
 
@@ -56,7 +80,7 @@ pub extern "system" fn Java_io_sheba_ShebaCore_init<'local>(
 /// Returns an action code that the Android side interprets.
 #[no_mangle]
 pub extern "system" fn Java_io_sheba_ShebaCore_processFrame<'local>(
-    env: JNIEnv<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     frame_data: JByteArray<'local>,
     width: jint,
@@ -68,12 +92,10 @@ pub extern "system" fn Java_io_sheba_ShebaCore_processFrame<'local>(
     };
 
     // Get frame data from Java byte array
-    let frame_bytes = match env.convert_byte_array(frame_data) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            log::error!("Failed to convert frame data: {}", e);
-            return 0;
-        }
+    let Some(frame_bytes) = with_env_logged(&mut env, "Failed to convert frame data", |env| {
+        env.convert_byte_array(&frame_data)
+    }) else {
+        return 0;
     };
 
     // Process the frame
@@ -94,50 +116,51 @@ pub extern "system" fn Java_io_sheba_ShebaCore_processFrame<'local>(
 /// Get the current game state as JSON
 #[no_mangle]
 pub extern "system" fn Java_io_sheba_ShebaCore_getGameState<'local>(
-    env: JNIEnv<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> JString<'local> {
     let Some(sheba) = get_sheba() else {
-        return env.new_string("{}").unwrap();
+        return new_jstring(&mut env, "{}");
     };
 
     let sheba = match sheba.lock() {
         Ok(s) => s,
-        Err(_) => return env.new_string("{}").unwrap(),
+        Err(_) => return new_jstring(&mut env, "{}"),
     };
 
     let state_json = serde_json::to_string(&sheba.game_state).unwrap_or_else(|_| "{}".to_string());
 
-    env.new_string(state_json).unwrap()
+    new_jstring(&mut env, &state_json)
 }
 
 /// Update settings
 #[no_mangle]
 pub extern "system" fn Java_io_sheba_ShebaCore_updateSettings<'local>(
-    mut env: JNIEnv<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     settings_json: JString<'local>,
 ) -> jboolean {
     let Some(sheba) = get_sheba() else {
-        return 0;
+        return JNI_FALSE;
     };
 
-    let settings_str: String = match env.get_string(&settings_json) {
-        Ok(s) => s.into(),
-        Err(_) => return 0,
+    let Some(settings_str) = with_env_logged(&mut env, "Failed to get settings string", |env| {
+        settings_json.try_to_string(env)
+    }) else {
+        return JNI_FALSE;
     };
 
     let settings: Settings = match serde_json::from_str(&settings_str) {
         Ok(s) => s,
         Err(e) => {
             log::error!("Failed to parse settings: {}", e);
-            return 0;
+            return JNI_FALSE;
         }
     };
 
     let mut sheba = match sheba.lock() {
         Ok(s) => s,
-        Err(_) => return 0,
+        Err(_) => return JNI_FALSE,
     };
 
     sheba.settings = settings;
@@ -147,7 +170,7 @@ pub extern "system" fn Java_io_sheba_ShebaCore_updateSettings<'local>(
 /// Pause/resume automation
 #[no_mangle]
 pub extern "system" fn Java_io_sheba_ShebaCore_setPaused<'local>(
-    _env: JNIEnv<'local>,
+    _env: EnvUnowned<'local>,
     _class: JClass<'local>,
     paused: jboolean,
 ) {
@@ -160,7 +183,7 @@ pub extern "system" fn Java_io_sheba_ShebaCore_setPaused<'local>(
         Err(_) => return,
     };
 
-    if paused != 0 {
+    if paused {
         sheba.game_state.pause();
     } else {
         sheba.game_state.resume();
@@ -170,7 +193,7 @@ pub extern "system" fn Java_io_sheba_ShebaCore_setPaused<'local>(
 /// Get the action type from an encoded action
 #[no_mangle]
 pub extern "system" fn Java_io_sheba_ShebaCore_getActionType<'local>(
-    _env: JNIEnv<'local>,
+    _env: EnvUnowned<'local>,
     _class: JClass<'local>,
     action_code: jlong,
 ) -> jint {
@@ -180,7 +203,7 @@ pub extern "system" fn Java_io_sheba_ShebaCore_getActionType<'local>(
 /// Get action X coordinate
 #[no_mangle]
 pub extern "system" fn Java_io_sheba_ShebaCore_getActionX<'local>(
-    _env: JNIEnv<'local>,
+    _env: EnvUnowned<'local>,
     _class: JClass<'local>,
     action_code: jlong,
 ) -> jint {
@@ -190,7 +213,7 @@ pub extern "system" fn Java_io_sheba_ShebaCore_getActionX<'local>(
 /// Get action Y coordinate
 #[no_mangle]
 pub extern "system" fn Java_io_sheba_ShebaCore_getActionY<'local>(
-    _env: JNIEnv<'local>,
+    _env: EnvUnowned<'local>,
     _class: JClass<'local>,
     action_code: jlong,
 ) -> jint {
@@ -200,7 +223,7 @@ pub extern "system" fn Java_io_sheba_ShebaCore_getActionY<'local>(
 /// Get action data (duration, index, etc.)
 #[no_mangle]
 pub extern "system" fn Java_io_sheba_ShebaCore_getActionData<'local>(
-    _env: JNIEnv<'local>,
+    _env: EnvUnowned<'local>,
     _class: JClass<'local>,
     action_code: jlong,
 ) -> jint {
