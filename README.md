@@ -79,7 +79,7 @@ Download the latest release from the [Releases](https://github.com/quinnjr/fgo-s
 
 #### Prerequisites
 - Rust 1.70+ with Android NDK targets
-- Android Studio / Gradle 8.5+
+- Android Studio / Gradle 9.3+
 - JDK 17+
 
 ```bash
