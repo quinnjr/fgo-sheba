@@ -60,7 +60,7 @@ Areas where we especially welcome contributions:
 
 3. **Android Studio** (or Gradle CLI)
    - JDK 17+
-   - Gradle 9.3+
+   - Gradle 9.9+
 
 ### Building
 
