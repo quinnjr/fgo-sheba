@@ -39,7 +39,7 @@
   },
   "devDependencies": {
     "@angular/build": "^21.2.34",
-    "@angular/cli": "^21.2.34",
+    "@angular/cli": "^22.3.2",
     "@angular/compiler-cli": "^21.2.28",
     "@tailwindcss/postcss": "^4.3.3",
     "jsdom": "^27.1.0",
