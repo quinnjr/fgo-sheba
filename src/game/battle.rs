@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 use super::cards::{Card, CardType};
 use super::enemy::EnemyWave;
 use super::servant::Servant;
+use crate::ShebaAction;
+
+/// Turns before a master skill is tried again. The cooldown is not read from the
+/// screen, so this is the longest one a mystic code has.
+const MASTER_SKILL_COOLDOWN: u32 = 15;
 
 /// Current phase of the battle
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,6 +237,24 @@ impl BattleState {
             if skill_idx < 3 {
                 servant.skills[skill_idx].use_skill();
             }
+        }
+    }
+
+    /// Remember an action that is about to be performed, so that the next frame
+    /// does not ask for the same one again
+    pub fn record_action(&mut self, action: &ShebaAction) {
+        match action {
+            ShebaAction::UseSkill {
+                servant_idx,
+                skill_idx,
+                ..
+            } => self.use_servant_skill(*servant_idx, *skill_idx),
+            ShebaAction::UseMasterSkill { skill_idx, .. } => {
+                self.master_skills
+                    .use_skill(*skill_idx, MASTER_SKILL_COOLDOWN);
+            }
+            ShebaAction::TargetEnemy { enemy_idx } => self.target_enemy = Some(*enemy_idx),
+            _ => {}
         }
     }
 

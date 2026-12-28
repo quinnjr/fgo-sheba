@@ -64,7 +64,10 @@ pub extern "system" fn Java_io_sheba_ShebaCore_init<'local>(
         match with_env_logged(&mut env, "Failed to get config string", |env| {
             config_json.try_to_string(env)
         }) {
-            Some(config) => serde_json::from_str(&config).unwrap_or_default(),
+            Some(config) => serde_json::from_str(&config).unwrap_or_else(|e| {
+                log::warn!("Invalid config, using the defaults: {}", e);
+                Settings::default()
+            }),
             None => Settings::default(),
         }
     };
@@ -107,7 +110,11 @@ pub extern "system" fn Java_io_sheba_ShebaCore_processFrame<'local>(
         }
     };
 
-    let action = sheba.process_frame(&frame_bytes, width as u32, height as u32);
+    let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
+        log::error!("Invalid frame size: {}x{}", width, height);
+        return 0;
+    };
+    let action = sheba.process_frame(&frame_bytes, width, height);
 
     // Encode action as a long for efficient JNI transfer
     encode_action(&action)
@@ -237,6 +244,9 @@ pub extern "system" fn Java_io_sheba_ShebaCore_getActionData<'local>(
 /// - Bits 32-55: X coordinate or param1 (24 bits)
 /// - Bits 8-31: Y coordinate or param2 (24 bits)
 /// - Bits 0-7: Extra data (8 bits)
+///
+/// Swipes need five values: start x, start y, end x and end y take 12 bits each
+/// from bit 55 down, and bits 0-7 hold the duration in units of 10 ms.
 fn encode_action(action: &ShebaAction) -> jlong {
     match action {
         ShebaAction::None => 0,
@@ -249,16 +259,18 @@ fn encode_action(action: &ShebaAction) -> jlong {
         ShebaAction::Swipe {
             start_x,
             start_y,
-            end_x: _,
-            end_y: _,
-            duration_ms: _,
+            end_x,
+            end_y,
+            duration_ms,
         } => {
-            // Swipe needs more data, so we encode start coords only
-            // End coords and duration are fetched separately
             let action_type: i64 = 2;
+            let coord = |value: &i32| i64::from((*value).clamp(0, 0xFFF));
             (action_type << 56)
-                | ((*start_x as i64 & 0xFFFFFF) << 32)
-                | ((*start_y as i64 & 0xFFFFFF) << 8)
+                | (coord(start_x) << 44)
+                | (coord(start_y) << 32)
+                | (coord(end_x) << 20)
+                | (coord(end_y) << 8)
+                | i64::from((duration_ms / 10).clamp(1, 0xFF))
         }
 
         ShebaAction::Wait { duration_ms } => {
@@ -268,10 +280,10 @@ fn encode_action(action: &ShebaAction) -> jlong {
 
         ShebaAction::SelectCards { card_indices } => {
             let action_type: i64 = 4;
-            // Encode up to 3 card indices
-            let c0 = card_indices.first().copied().unwrap_or(0) as i64;
-            let c1 = card_indices.get(1).copied().unwrap_or(0) as i64;
-            let c2 = card_indices.get(2).copied().unwrap_or(0) as i64;
+            // Encode up to 3 card indices, 255 where there is none
+            let c0 = card_indices.first().copied().unwrap_or(255) as i64;
+            let c1 = card_indices.get(1).copied().unwrap_or(255) as i64;
+            let c2 = card_indices.get(2).copied().unwrap_or(255) as i64;
             (action_type << 56) | (c0 << 16) | (c1 << 8) | c2
         }
 
@@ -320,4 +332,36 @@ pub mod action_types {
     pub const TARGET_ENEMY: i32 = 7;
     pub const TAP_ATTACK: i32 = 8;
     pub const USE_MASTER_SKILL: i32 = 9;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_missing_cards_are_not_card_zero() {
+        let code = encode_action(&ShebaAction::SelectCards {
+            card_indices: vec![4, 6],
+        });
+        assert_eq!(code >> 56, i64::from(action_types::SELECT_CARDS));
+        assert_eq!(code & 0xFF_FFFF, (4 << 16) | (6 << 8) | 255);
+    }
+
+    #[test]
+    fn test_swipe_keeps_its_end_and_duration() {
+        let code = encode_action(&ShebaAction::Swipe {
+            start_x: 3199,
+            start_y: 800,
+            end_x: 960,
+            end_y: 400,
+            duration_ms: 500,
+        });
+        assert_eq!(code >> 56, i64::from(action_types::SWIPE));
+        let field = |shift: u32| (code >> shift) & 0xFFF;
+        assert_eq!(
+            [field(44), field(32), field(20), field(8)],
+            [3199, 800, 960, 400]
+        );
+        assert_eq!((code & 0xFF) * 10, 500);
+    }
 }

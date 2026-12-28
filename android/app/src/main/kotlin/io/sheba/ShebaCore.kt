@@ -99,17 +99,18 @@ object ShebaCore {
             ActionType.NONE -> ShebaAction.None
             ActionType.TAP -> ShebaAction.Tap(getActionX(actionCode), getActionY(actionCode))
             ActionType.SWIPE -> ShebaAction.Swipe(
-                getActionX(actionCode),
-                getActionY(actionCode),
-                0, 0, // End coords need separate handling
-                getActionData(actionCode).toLong()
+                ((actionCode shr 44) and 0xFFF).toInt(),
+                ((actionCode shr 32) and 0xFFF).toInt(),
+                ((actionCode shr 20) and 0xFFF).toInt(),
+                ((actionCode shr 8) and 0xFFF).toInt(),
+                (actionCode and 0xFF) * 10
             )
             ActionType.WAIT -> ShebaAction.Wait(actionCode and 0xFFFFFFFF)
             ActionType.SELECT_CARDS -> {
                 val c0 = ((actionCode shr 16) and 0xFF).toInt()
                 val c1 = ((actionCode shr 8) and 0xFF).toInt()
                 val c2 = (actionCode and 0xFF).toInt()
-                ShebaAction.SelectCards(listOf(c0, c1, c2))
+                ShebaAction.SelectCards(listOf(c0, c1, c2).filter { it != 255 })
             }
             ActionType.USE_SKILL -> {
                 val servant = ((actionCode shr 16) and 0xFF).toInt()

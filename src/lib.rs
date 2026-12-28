@@ -55,6 +55,10 @@ impl Sheba {
         let ui_state = self.vision.detect_ui_state();
         self.game_state.update_ui_state(ui_state);
 
+        if self.game_state.is_paused {
+            return ShebaAction::None;
+        }
+
         // If in battle, process battle logic
         if self.game_state.is_in_battle() {
             self.process_battle()
@@ -72,8 +76,10 @@ impl Sheba {
         self.game_state.update_battle_state(&battle_info);
 
         // Get AI decision
-        if let Some(battle_state) = self.game_state.battle_state() {
-            self.ai.decide_action(battle_state, &self.settings)
+        if let Some(battle_state) = self.game_state.battle_state_mut() {
+            let action = self.ai.decide_action(battle_state, &self.settings);
+            battle_state.record_action(&action);
+            action
         } else {
             ShebaAction::None
         }
@@ -122,11 +128,54 @@ pub enum ShebaAction {
 static SHEBA_INSTANCE: OnceCell<Mutex<Sheba>> = OnceCell::new();
 
 /// Initialize the global Sheba instance
+///
+/// Starting again replaces the previous instance: its settings, its battle and
+/// the pause that stopping the automation leaves behind.
 pub fn init_sheba(settings: Settings) {
-    let _ = SHEBA_INSTANCE.set(Mutex::new(Sheba::new(settings)));
+    let instance = SHEBA_INSTANCE.get_or_init(|| Mutex::new(Sheba::new(settings.clone())));
+    let mut sheba = instance
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *sheba = Sheba::new(settings);
+    instance.clear_poison();
 }
 
 /// Get a reference to the global Sheba instance
 pub fn get_sheba() -> Option<&'static Mutex<Sheba>> {
     SHEBA_INSTANCE.get()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 1920x1080 frame that the heuristics read as the command screen
+    fn command_frame() -> Vec<u8> {
+        [200, 0, 0, 255].repeat(1920 * 1080)
+    }
+
+    #[test]
+    fn test_pause_and_starting_again() {
+        let frame = command_frame();
+        let next = || {
+            let mut sheba = get_sheba().unwrap().lock().unwrap();
+            sheba.process_frame(&frame, 1920, 1080)
+        };
+
+        init_sheba(Settings::default());
+        assert!(matches!(next(), ShebaAction::TapAttack));
+        get_sheba().unwrap().lock().unwrap().game_state.pause();
+        assert!(matches!(next(), ShebaAction::None));
+
+        let settings = Settings {
+            np_threshold: 42,
+            ..Default::default()
+        };
+        init_sheba(settings);
+        assert!(matches!(next(), ShebaAction::TapAttack));
+        assert_eq!(
+            get_sheba().unwrap().lock().unwrap().settings.np_threshold,
+            42
+        );
+    }
 }

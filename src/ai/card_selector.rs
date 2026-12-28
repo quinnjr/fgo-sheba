@@ -89,6 +89,7 @@ impl CardSelector {
 
         // Chain type bonus
         match chain.chain_type {
+            _ if !settings.card_priority.prefer_chains => {}
             ChainType::Buster => {
                 score *= self.chain_weight * 1.2; // Buster chains deal extra damage
             }
@@ -105,20 +106,13 @@ impl CardSelector {
         }
 
         // Brave chain bonus
-        if chain.is_brave {
+        if chain.is_brave && settings.card_priority.prefer_brave_chains {
             score *= self.brave_chain_weight;
         }
 
         // First card bonus consideration
-        let first_card = &chain.cards[0];
-        match first_card.card_type {
-            CardType::Buster if settings.card_priority.first_choice == CardType::Buster => {
-                score *= self.first_card_weight;
-            }
-            CardType::Arts if settings.card_priority.first_choice == CardType::Arts => {
-                score *= self.first_card_weight;
-            }
-            _ => {}
+        if chain.cards[0].card_type == settings.card_priority.first_choice {
+            score *= self.first_card_weight;
         }
 
         // Class advantage scoring
@@ -302,5 +296,44 @@ mod tests {
 
         assert!(selector.can_form_brave_chain(&cards, 0));
         assert!(!selector.can_form_brave_chain(&cards, 1));
+    }
+
+    #[test]
+    fn test_card_priority_settings_are_respected() {
+        let selector = CardSelector::new();
+        let score = |cards: [(CardType, usize); 3], settings: &Settings| {
+            let mut position = 0;
+            let cards = cards.map(|(card_type, servant)| {
+                position += 1;
+                Card::new(card_type, servant, position - 1)
+            });
+            selector.score_chain(
+                &Chain::new(cards),
+                &[],
+                &EnemyWave::new(1, 1),
+                &[],
+                settings,
+            )
+        };
+        use CardType::{Arts, Buster, Quick};
+
+        let mut settings = Settings::default();
+        settings.card_priority.first_choice = Quick;
+        settings.card_priority.third_choice = Buster;
+        assert!(
+            score([(Quick, 0), (Arts, 1), (Buster, 2)], &settings)
+                > score([(Arts, 1), (Quick, 0), (Buster, 2)], &settings)
+        );
+
+        let same_colour = [(Arts, 0), (Arts, 1), (Arts, 2)];
+        let same_servant = [(Arts, 0), (Quick, 0), (Buster, 0)];
+        let with = (
+            score(same_colour, &settings),
+            score(same_servant, &settings),
+        );
+        settings.card_priority.prefer_chains = false;
+        settings.card_priority.prefer_brave_chains = false;
+        assert!(score(same_colour, &settings) < with.0);
+        assert!(score(same_servant, &settings) < with.1);
     }
 }

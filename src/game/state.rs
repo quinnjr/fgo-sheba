@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::battle::BattleState;
+use super::battle::{BattlePhase, BattleState};
 use crate::vision::BattleInfo;
 
 /// Current UI state/screen
@@ -151,16 +151,28 @@ impl GameState {
     /// Handle state transitions
     fn on_state_transition(&mut self, from: UIState, to: UIState) {
         match (from, to) {
-            // Entering battle
-            (_, UIState::BattleCommand) if !from.is_battle() => {
-                self.battle = Some(BattleState::new());
-            }
-            // Battle complete
-            (UIState::BattleAttack, UIState::BattleResult) => {
-                if let Some(ref mut battle) = self.battle {
-                    battle.phase = super::battle::BattlePhase::Victory;
+            // Command phase: a new battle, or the next turn of the current one
+            (_, UIState::BattleCommand) => {
+                // One unrecognised frame does not end a battle
+                let same_battle = from.is_battle() || from == UIState::Unknown;
+                if !same_battle {
+                    self.battle = None;
+                }
+                let battle = self.battle.get_or_insert_with(BattleState::new);
+                match battle.phase {
+                    BattlePhase::CommandPhase => {}
+                    BattlePhase::PreBattle | BattlePhase::Unknown => battle.start_turn(),
+                    _ => {
+                        battle.turn += 1;
+                        battle.start_turn();
+                    }
                 }
             }
+            (_, UIState::BattleCards) => self.set_battle_phase(BattlePhase::CardSelection),
+            (_, UIState::BattleAttack) => self.set_battle_phase(BattlePhase::AttackPhase),
+            (_, UIState::BattleEnemy) => self.set_battle_phase(BattlePhase::EnemyPhase),
+            // Battle complete
+            (_, UIState::BattleResult) => self.set_battle_phase(BattlePhase::Victory),
             // Quest complete
             (
                 UIState::BattleResult | UIState::BondResult | UIState::ItemDrops,
@@ -174,6 +186,12 @@ impl GameState {
                 self.loop_count += 1;
             }
             _ => {}
+        }
+    }
+
+    fn set_battle_phase(&mut self, phase: BattlePhase) {
+        if let Some(ref mut battle) = self.battle {
+            battle.phase = phase;
         }
     }
 
@@ -196,12 +214,22 @@ impl GameState {
     pub fn update_battle_state(&mut self, info: &BattleInfo) {
         if let Some(ref mut battle) = self.battle {
             // Update wave info
+            if battle.current_wave.wave_number != info.wave_number {
+                battle.target_enemy = None;
+            }
             battle.current_wave.wave_number = info.wave_number;
             battle.total_waves = info.total_waves;
             battle.current_wave.total_waves = info.total_waves;
 
-            // Update servants
-            battle.servants = info.servants.clone();
+            // Update servants. Vision does not read skill cooldowns, so keep the
+            // ones tracked for the servant that stands in the same place.
+            let mut servants = info.servants.clone();
+            for (servant, known) in servants.iter_mut().zip(&battle.servants) {
+                if servant.id == known.id {
+                    servant.skills = known.skills.clone();
+                }
+            }
+            battle.servants = servants;
 
             // Update enemies
             battle.current_wave.enemies = info.enemies.clone();
@@ -274,5 +302,62 @@ mod tests {
 
         state.update_ui_state(UIState::BattleCards);
         assert!(state.is_in_battle());
+    }
+
+    #[test]
+    fn test_battle_phase_follows_the_screen() {
+        let phase = |state: &GameState| state.battle_state().unwrap().phase;
+        let mut state = GameState::new();
+
+        state.update_ui_state(UIState::BattleCommand);
+        assert_eq!(phase(&state), BattlePhase::CommandPhase);
+        assert_eq!(state.battle_state().unwrap().turn, 1);
+        state.update_ui_state(UIState::BattleCards);
+        assert_eq!(phase(&state), BattlePhase::CardSelection);
+        state.update_ui_state(UIState::BattleAttack);
+        assert_eq!(phase(&state), BattlePhase::AttackPhase);
+        state.update_ui_state(UIState::BattleEnemy);
+        assert_eq!(phase(&state), BattlePhase::EnemyPhase);
+
+        state.update_ui_state(UIState::BattleCommand);
+        assert_eq!(phase(&state), BattlePhase::CommandPhase);
+        assert_eq!(state.battle_state().unwrap().turn, 2);
+
+        // An unrecognised frame is not a new turn, a result screen ends the battle
+        state.update_ui_state(UIState::Unknown);
+        state.update_ui_state(UIState::BattleCommand);
+        assert_eq!(state.battle_state().unwrap().turn, 2);
+        state.update_ui_state(UIState::BattleResult);
+        assert_eq!(phase(&state), BattlePhase::Victory);
+        state.update_ui_state(UIState::BattleCommand);
+        assert_eq!(state.battle_state().unwrap().turn, 1);
+    }
+
+    #[test]
+    fn test_skill_cooldowns_survive_new_frames() {
+        use crate::game::servant::{Servant, ServantClass};
+
+        let info = BattleInfo {
+            wave_number: 1,
+            total_waves: 3,
+            servants: vec![Servant::new(ServantClass::Unknown, 0)],
+            ..Default::default()
+        };
+        let mut state = GameState::new();
+        state.update_ui_state(UIState::BattleCommand);
+        state.update_battle_state(&info);
+        state.battle_state_mut().unwrap().use_servant_skill(0, 1);
+        state.update_battle_state(&info);
+        assert!(!state.battle_state().unwrap().servants[0].skills[1].is_ready());
+
+        state.battle_state_mut().unwrap().target_enemy = Some(2);
+        state.update_battle_state(&info);
+        assert_eq!(state.battle_state().unwrap().target_enemy, Some(2));
+        let next_wave = BattleInfo {
+            wave_number: 2,
+            ..info
+        };
+        state.update_battle_state(&next_wave);
+        assert_eq!(state.battle_state().unwrap().target_enemy, None);
     }
 }

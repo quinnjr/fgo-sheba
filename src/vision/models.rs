@@ -228,13 +228,19 @@ fn detect_ui_state_heuristic(image: &RgbaImage) -> UIState {
     let (width, height) = image.dimensions();
 
     // Check for attack button (bottom right, red-ish)
-    let attack_region = sample_region(image, width - 200, height - 200, 100, 100);
+    let attack_region = sample_region(
+        image,
+        width.saturating_sub(200),
+        height.saturating_sub(200),
+        100,
+        100,
+    );
     if is_reddish(&attack_region) {
         return UIState::BattleCommand;
     }
 
     // Check for card selection (bottom area with colorful cards)
-    let card_region = sample_region(image, width / 4, height - 300, width / 2, 200);
+    let card_region = sample_region(image, width / 4, height.saturating_sub(300), width / 2, 200);
     if is_colorful(&card_region) {
         return UIState::BattleCards;
     }
@@ -323,5 +329,16 @@ pub fn color_to_class(r: u8, g: u8, b: u8) -> EnemyClass {
         EnemyClass::Berserker
     } else {
         EnemyClass::Unknown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_small_frames_do_not_underflow() {
+        let image = RgbaImage::new(100, 80);
+        assert_eq!(detect_ui_state_heuristic(&image), UIState::Unknown);
     }
 }
