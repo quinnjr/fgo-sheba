@@ -99,13 +99,14 @@
         <item name="android:background">@color/surface_card</item>
         <item name="colorSurface">@color/surface_card</item>
         <item name="colorOnSurface">@color/text_primary</item>
-        <item name="materialAlertDialogTitleTextStyle">@style/TextAppearance.Sheba.Dialog.Title</item>
+        <item name="materialAlertDialogTitleTextStyle">@style/MaterialAlertDialog.Sheba.Title.Text</item>
         <item name="materialAlertDialogBodyTextStyle">@style/TextAppearance.Sheba.Dialog.Body</item>
         <item name="buttonBarPositiveButtonStyle">@style/Widget.Sheba.Button.Dialog</item>
         <item name="buttonBarNeutralButtonStyle">@style/Widget.Sheba.Button.Text</item>
     </style>
 
-    <style name="TextAppearance.Sheba.Dialog.Title" parent="TextAppearance.Material3.HeadlineSmall">
+    <!-- Needs the layout size of its parent: the dialog crashes with a bare text appearance -->
+    <style name="MaterialAlertDialog.Sheba.Title.Text" parent="MaterialAlertDialog.Material3.Title.Text">
         <item name="android:textColor">@color/accent_gold</item>
     </style>
 
