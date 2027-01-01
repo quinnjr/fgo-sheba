@@ -93,6 +93,8 @@ pub struct BattleState {
     pub available_cards: Vec<Card>,
     /// Currently selected cards (up to 3)
     pub selected_cards: Vec<Card>,
+    /// Whether cards were played this turn
+    pub cards_played: bool,
     /// Whether NP cards are available (per servant)
     pub np_available: [bool; 3],
     /// Currently targeted enemy index
@@ -115,6 +117,7 @@ impl Default for BattleState {
             backline: Vec::new(),
             available_cards: Vec::new(),
             selected_cards: Vec::new(),
+            cards_played: false,
             np_available: [false, false, false],
             target_enemy: None,
             master_skills: MasterSkills::default(),
@@ -134,6 +137,9 @@ impl BattleState {
     pub fn start_turn(&mut self) {
         self.phase = BattlePhase::CommandPhase;
         self.selected_cards.clear();
+        self.cards_played = false;
+        // The wave is not read from the screen yet, so any turn can start a new one
+        self.target_enemy = None;
 
         // Tick cooldowns
         for servant in &mut self.servants {
@@ -253,6 +259,7 @@ impl BattleState {
                 self.master_skills
                     .use_skill(*skill_idx, MASTER_SKILL_COOLDOWN);
             }
+            ShebaAction::SelectCards { .. } => self.cards_played = true,
             ShebaAction::TargetEnemy { enemy_idx } => self.target_enemy = Some(*enemy_idx),
             _ => {}
         }
