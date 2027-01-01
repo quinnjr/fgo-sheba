@@ -8,6 +8,8 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.*
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 /**
  * Accessibility Service for FGO Sheba automation.
@@ -29,6 +31,11 @@ class ShebaAccessibilityService : AccessibilityService() {
     }
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val busy = AtomicBoolean(false)
+
+    /** Whether an action is still being performed. A new gesture would cancel it. */
+    val isBusy: Boolean
+        get() = busy.get()
 
     override fun onCreate() {
         super.onCreate()
@@ -70,9 +77,13 @@ class ShebaAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Execute a Sheba action.
+     * Execute a Sheba action, unless the previous one is still being performed.
      */
     fun executeAction(action: ShebaAction) {
+        if (!busy.compareAndSet(false, true)) {
+            Log.w(TAG, "Still busy, skipped $action")
+            return
+        }
         serviceScope.launch {
             when (action) {
                 is ShebaAction.Tap -> performTap(action.x.toFloat(), action.y.toFloat())
@@ -92,7 +103,7 @@ class ShebaAccessibilityService : AccessibilityService() {
                 is ShebaAction.UseMasterSkill -> useMasterSkill(action.skillIdx, action.target)
                 ShebaAction.None -> { /* No action */ }
             }
-        }
+        }.invokeOnCompletion { busy.set(false) }
     }
 
     /**
@@ -110,16 +121,20 @@ class ShebaAccessibilityService : AccessibilityService() {
         val callback = object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 Log.d(TAG, "Tap completed at ($x, $y)")
-                cont.resumeWith(Result.success(true))
+                cont.resume(true)
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
                 Log.w(TAG, "Tap cancelled at ($x, $y)")
-                cont.resumeWith(Result.success(false))
+                cont.resume(false)
             }
         }
 
-        dispatchGesture(gesture, callback, null)
+        // The callback is never called for a gesture that was not dispatched
+        if (!dispatchGesture(gesture, callback, null)) {
+            Log.w(TAG, "Gesture was not dispatched")
+            cont.resume(false)
+        }
     }
 
     /**
@@ -138,22 +153,26 @@ class ShebaAccessibilityService : AccessibilityService() {
         }
 
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceAtLeast(1)))
             .build()
 
         val callback = object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 Log.d(TAG, "Swipe completed")
-                cont.resumeWith(Result.success(true))
+                cont.resume(true)
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
                 Log.w(TAG, "Swipe cancelled")
-                cont.resumeWith(Result.success(false))
+                cont.resume(false)
             }
         }
 
-        dispatchGesture(gesture, callback, null)
+        // The callback is never called for a gesture that was not dispatched
+        if (!dispatchGesture(gesture, callback, null)) {
+            Log.w(TAG, "Gesture was not dispatched")
+            cont.resume(false)
+        }
     }
 
     /**

@@ -49,19 +49,32 @@ impl ServantClass {
             (Assassin, EnemyClass::Caster) => 0.5,
 
             // Berserker deals and receives extra damage
+            (Berserker, EnemyClass::Foreigner) => 0.5,
+            (Berserker, EnemyClass::Shielder) => 1.0,
             (Berserker, _) => 1.5,
+            (Shielder | Beast | Unknown, _) => 1.0,
+            (_, EnemyClass::Berserker) => 2.0,
 
             // Extra classes
+            (
+                Saber | Archer | Lancer | Rider | Caster | Assassin | MoonCancer,
+                EnemyClass::Ruler,
+            ) => 0.5,
             (Ruler, EnemyClass::MoonCancer) => 2.0,
             (Ruler, EnemyClass::Avenger) => 0.5,
             (Avenger, EnemyClass::Ruler) => 2.0,
+            (Avenger, EnemyClass::MoonCancer) => 0.5,
             (MoonCancer, EnemyClass::Avenger) => 2.0,
-            (MoonCancer, EnemyClass::Ruler) => 0.5,
-            (AlterEgo, EnemyClass::Cavalry) => 1.5,
             (AlterEgo, EnemyClass::Foreigner) => 2.0,
-            (Foreigner, EnemyClass::Foreigner) => 2.0,
-            (Foreigner, EnemyClass::Berserker) => 2.0,
-            (Pretender, EnemyClass::Knight) => 1.5,
+            (AlterEgo, EnemyClass::Pretender) => 0.5,
+            (AlterEgo, enemy) if enemy.is_cavalry() => 1.5,
+            (AlterEgo, enemy) if enemy.is_knight() => 0.5,
+            (Foreigner, EnemyClass::Foreigner | EnemyClass::Pretender) => 2.0,
+            (Foreigner, EnemyClass::AlterEgo) => 0.5,
+            (Pretender, EnemyClass::AlterEgo) => 2.0,
+            (Pretender, EnemyClass::Foreigner) => 0.5,
+            (Pretender, enemy) if enemy.is_knight() => 1.5,
+            (Pretender, enemy) if enemy.is_cavalry() => 0.5,
 
             // Neutral
             _ => 1.0,
@@ -259,5 +272,127 @@ mod tests {
 
         skill.tick_cooldown();
         assert_eq!(skill.cooldown, 4);
+    }
+
+    #[test]
+    fn test_class_affinity_table() {
+        use EnemyClass as E;
+        use ServantClass as S;
+
+        // Atlas Academy, NiceClassRelation: attacker, 2.0, 1.5, 0.5, the rest is 1.0
+        type Row<'a> = (S, &'a [E], &'a [E], &'a [E]);
+        let table: [Row; 14] = [
+            (
+                S::Saber,
+                &[E::Lancer, E::Berserker],
+                &[],
+                &[E::Archer, E::Ruler],
+            ),
+            (
+                S::Archer,
+                &[E::Saber, E::Berserker],
+                &[],
+                &[E::Lancer, E::Ruler],
+            ),
+            (
+                S::Lancer,
+                &[E::Archer, E::Berserker],
+                &[],
+                &[E::Saber, E::Ruler],
+            ),
+            (
+                S::Rider,
+                &[E::Caster, E::Berserker],
+                &[],
+                &[E::Assassin, E::Ruler],
+            ),
+            (
+                S::Caster,
+                &[E::Assassin, E::Berserker],
+                &[],
+                &[E::Rider, E::Ruler],
+            ),
+            (
+                S::Assassin,
+                &[E::Rider, E::Berserker],
+                &[],
+                &[E::Caster, E::Ruler],
+            ),
+            (
+                S::Berserker,
+                &[],
+                &[
+                    E::Saber,
+                    E::Archer,
+                    E::Lancer,
+                    E::Rider,
+                    E::Caster,
+                    E::Assassin,
+                    E::Berserker,
+                    E::Ruler,
+                    E::AlterEgo,
+                    E::Avenger,
+                    E::MoonCancer,
+                    E::Pretender,
+                ],
+                &[E::Foreigner],
+            ),
+            (S::Shielder, &[], &[], &[]),
+            (S::Ruler, &[E::Berserker, E::MoonCancer], &[], &[E::Avenger]),
+            (
+                S::AlterEgo,
+                &[E::Berserker, E::Foreigner],
+                &[E::Rider, E::Caster, E::Assassin],
+                &[E::Saber, E::Archer, E::Lancer, E::Pretender],
+            ),
+            (S::Avenger, &[E::Berserker, E::Ruler], &[], &[E::MoonCancer]),
+            (S::MoonCancer, &[E::Berserker, E::Avenger], &[], &[E::Ruler]),
+            (
+                S::Foreigner,
+                &[E::Berserker, E::Foreigner, E::Pretender],
+                &[],
+                &[E::AlterEgo],
+            ),
+            (
+                S::Pretender,
+                &[E::Berserker, E::AlterEgo],
+                &[E::Saber, E::Archer, E::Lancer],
+                &[E::Rider, E::Caster, E::Assassin, E::Foreigner],
+            ),
+        ];
+        let enemies = [
+            E::Saber,
+            E::Archer,
+            E::Lancer,
+            E::Rider,
+            E::Caster,
+            E::Assassin,
+            E::Berserker,
+            E::Shielder,
+            E::Ruler,
+            E::AlterEgo,
+            E::Avenger,
+            E::MoonCancer,
+            E::Foreigner,
+            E::Pretender,
+        ];
+        for (attacker, double, strong, weak) in table {
+            for enemy in enemies {
+                let expected = if double.contains(&enemy) {
+                    2.0
+                } else if strong.contains(&enemy) {
+                    1.5
+                } else if weak.contains(&enemy) {
+                    0.5
+                } else {
+                    1.0
+                };
+                assert_eq!(
+                    attacker.advantage_against(&enemy),
+                    expected,
+                    "{attacker:?} against {enemy:?}"
+                );
+            }
+        }
     }
 }

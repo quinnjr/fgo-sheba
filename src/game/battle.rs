@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 use super::cards::{Card, CardType};
 use super::enemy::EnemyWave;
 use super::servant::Servant;
+use crate::ShebaAction;
+
+/// Turns before a master skill is tried again. The cooldown is not read from the
+/// screen, so this is the longest one a mystic code has.
+const MASTER_SKILL_COOLDOWN: u32 = 15;
 
 /// Current phase of the battle
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +93,8 @@ pub struct BattleState {
     pub available_cards: Vec<Card>,
     /// Currently selected cards (up to 3)
     pub selected_cards: Vec<Card>,
+    /// Whether cards were played this turn
+    pub cards_played: bool,
     /// Whether NP cards are available (per servant)
     pub np_available: [bool; 3],
     /// Currently targeted enemy index
@@ -110,6 +117,7 @@ impl Default for BattleState {
             backline: Vec::new(),
             available_cards: Vec::new(),
             selected_cards: Vec::new(),
+            cards_played: false,
             np_available: [false, false, false],
             target_enemy: None,
             master_skills: MasterSkills::default(),
@@ -129,6 +137,9 @@ impl BattleState {
     pub fn start_turn(&mut self) {
         self.phase = BattlePhase::CommandPhase;
         self.selected_cards.clear();
+        self.cards_played = false;
+        // The wave is not read from the screen yet, so any turn can start a new one
+        self.target_enemy = None;
 
         // Tick cooldowns
         for servant in &mut self.servants {
@@ -232,6 +243,25 @@ impl BattleState {
             if skill_idx < 3 {
                 servant.skills[skill_idx].use_skill();
             }
+        }
+    }
+
+    /// Remember an action that is about to be performed, so that the next frame
+    /// does not ask for the same one again
+    pub fn record_action(&mut self, action: &ShebaAction) {
+        match action {
+            ShebaAction::UseSkill {
+                servant_idx,
+                skill_idx,
+                ..
+            } => self.use_servant_skill(*servant_idx, *skill_idx),
+            ShebaAction::UseMasterSkill { skill_idx, .. } => {
+                self.master_skills
+                    .use_skill(*skill_idx, MASTER_SKILL_COOLDOWN);
+            }
+            ShebaAction::SelectCards { .. } => self.cards_played = true,
+            ShebaAction::TargetEnemy { enemy_idx } => self.target_enemy = Some(*enemy_idx),
+            _ => {}
         }
     }
 

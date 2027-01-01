@@ -105,8 +105,9 @@ class OverlayService : Service() {
     private fun showOverlay() {
         if (overlayView != null) return
 
-        // Inflate the custom overlay layout
-        val inflater = LayoutInflater.from(this)
+        // Inflate the custom overlay layout. A service does not get the theme of the
+        // app, and the Material views crash without it.
+        val inflater = LayoutInflater.from(ContextThemeWrapper(this, R.style.Theme_Sheba))
         val view = inflater.inflate(R.layout.overlay_control, null)
         overlayView = view
 

@@ -174,17 +174,20 @@ class ScreenCaptureService : Service() {
     private suspend fun captureLoop() {
         while (coroutineContext.isActive) {
             try {
-                val image = imageReader?.acquireLatestImage()
-                image?.let {
-                    processFrame(it)
-                    it.close()
+                // The reader only has two images: always give this one back
+                imageReader?.acquireLatestImage()?.use { image ->
+                    // The core counts every action it returns as performed, so only ask
+                    // for one when the service is there and done with the last one
+                    if (ShebaAccessibilityService.instance?.isBusy == false) {
+                        processFrame(image)
+                    }
                 }
-
-                // Capture at ~10 FPS
-                delay(100)
             } catch (e: Exception) {
                 Log.e(TAG, "Error capturing frame", e)
             }
+
+            // Capture at ~10 FPS
+            delay(100)
         }
     }
 

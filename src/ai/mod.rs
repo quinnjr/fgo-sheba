@@ -110,14 +110,20 @@ impl BattleAI {
         let skill_recommendations = self.skill_engine.recommend_skills(state, settings);
 
         // Return the highest priority skill that should be used
-        skill_recommendations
-            .into_iter()
-            .next()
-            .map(|rec| ShebaAction::UseSkill {
-                servant_idx: rec.servant_idx,
-                skill_idx: rec.skill_idx,
-                target: rec.target,
-            })
+        skill_recommendations.into_iter().next().map(|rec| {
+            if rec.is_master_skill {
+                ShebaAction::UseMasterSkill {
+                    skill_idx: rec.skill_idx,
+                    target: rec.target,
+                }
+            } else {
+                ShebaAction::UseSkill {
+                    servant_idx: rec.servant_idx,
+                    skill_idx: rec.skill_idx,
+                    target: rec.target,
+                }
+            }
+        })
     }
 
     /// Decide card selection
@@ -165,14 +171,12 @@ impl BattleAI {
                 }
             }
 
-            // Ensure we have exactly 3 cards
-            while card_indices.len() < 3 && card_indices.len() < state.available_cards.len() {
-                // Fill with remaining cards
-                for i in 0..5 {
-                    if !card_indices.contains(&i) {
-                        card_indices.push(i);
-                        break;
-                    }
+            // The game waits for exactly 3 cards: fill up with recognised cards,
+            // then with the ones that are on screen but were not recognised
+            let recognised = state.available_cards.iter().map(|card| card.position);
+            for position in recognised.chain(0..5) {
+                if card_indices.len() < 3 && !card_indices.contains(&position) {
+                    card_indices.push(position);
                 }
             }
 
@@ -229,5 +233,74 @@ mod tests {
         let mut ai = BattleAI::new();
         ai.set_strategy(StrategyType::NPLoop);
         assert!(matches!(ai.strategy.strategy_type(), StrategyType::NPLoop));
+    }
+
+    fn battle(phase: crate::game::battle::BattlePhase) -> BattleState {
+        use crate::game::servant::{Servant, ServantClass};
+
+        let mut state = BattleState::new();
+        state.phase = phase;
+        state.servants = (0..3)
+            .map(|i| Servant::new(ServantClass::Saber, i))
+            .collect();
+        state
+    }
+
+    #[test]
+    fn test_skills_are_used_once_and_master_skills_are_not_servant_skills() {
+        let ai = BattleAI::new();
+        let settings = Settings::default();
+        let mut state = battle(crate::game::battle::BattlePhase::CommandPhase);
+        state.servants[1].np_gauge = 100;
+        state.servants[1].skills[2].is_damage_buff = true;
+
+        let mut actions = Vec::new();
+        for _ in 0..3 {
+            let action = ai.decide_action(&state, &settings);
+            state.record_action(&action);
+            actions.push(action);
+        }
+        assert!(matches!(
+            actions[..],
+            [
+                ShebaAction::UseSkill {
+                    servant_idx: 1,
+                    skill_idx: 2,
+                    ..
+                },
+                ShebaAction::UseMasterSkill {
+                    skill_idx: 1,
+                    target: Some(1)
+                },
+                ShebaAction::TapAttack
+            ]
+        ));
+    }
+
+    #[test]
+    fn test_cards_are_selected_after_targeting() {
+        use crate::game::cards::{Card, CardType};
+        use crate::game::enemy::Enemy;
+
+        let ai = BattleAI::new();
+        let settings = Settings::default();
+        let mut state = battle(crate::game::battle::BattlePhase::CardSelection);
+        state.current_wave.enemies = vec![Enemy {
+            position: 1,
+            ..Default::default()
+        }];
+        // Only two of the five cards were recognised
+        state.available_cards = vec![
+            Card::new(CardType::Quick, 0, 3),
+            Card::new(CardType::Arts, 1, 4),
+        ];
+
+        let action = ai.decide_action(&state, &settings);
+        assert!(matches!(action, ShebaAction::TargetEnemy { enemy_idx: 1 }));
+        state.record_action(&action);
+        match ai.decide_action(&state, &settings) {
+            ShebaAction::SelectCards { card_indices } => assert_eq!(card_indices, [4, 3, 0]),
+            other => panic!("expected cards, got {other:?}"),
+        }
     }
 }

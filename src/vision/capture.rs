@@ -37,8 +37,10 @@ impl ScreenCapture {
         height: u32,
     ) -> Result<(), VisionError> {
         // Validate frame data size
-        let expected_size = (width * height * 4) as usize; // RGBA
-        if frame_data.len() != expected_size {
+        let expected_size = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4)); // RGBA
+        if frame_data.is_empty() || expected_size != Some(frame_data.len()) {
             return Err(VisionError::InvalidFrameData);
         }
 
@@ -84,7 +86,10 @@ impl ScreenCapture {
         let frame = self.current_frame.as_ref()?;
 
         // Validate bounds
-        if x + width > self.width || y + height > self.height {
+        let fits = |start: u32, length: u32, limit: u32| {
+            start.checked_add(length).is_some_and(|end| end <= limit)
+        };
+        if !fits(x, width, self.width) || !fits(y, height, self.height) {
             return None;
         }
 
@@ -113,6 +118,9 @@ impl ScreenCapture {
         target_color: Rgba<u8>,
         tolerance: u8,
     ) -> bool {
+        if width == 0 || height == 0 {
+            return false;
+        }
         let Some(region) = self.extract_region(x, y, width, height) else {
             return false;
         };
@@ -231,5 +239,15 @@ mod tests {
 
         assert!(color_matches(&color_a, &color_b, 10));
         assert!(!color_matches(&color_a, &color_b, 3));
+    }
+
+    #[test]
+    fn test_impossible_sizes_are_errors_not_panics() {
+        let mut capture = ScreenCapture::new();
+        assert!(capture.update(&[], u32::MAX, u32::MAX).is_err());
+        assert!(capture.update(&[], 0, 0).is_err());
+        capture.update(&[0; 16], 2, 2).unwrap();
+        assert!(capture.extract_region(u32::MAX, 0, 2, 1).is_none());
+        assert!(!capture.region_matches_color(0, 0, 0, 0, Rgba([0, 0, 0, 0]), 10));
     }
 }
